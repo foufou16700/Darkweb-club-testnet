@@ -1,373 +1,125 @@
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Key",
-};
+const VALIDATION_KEY = "14ad7a67d2fcaee0c264e1158c932e89f65b5";
+const SERVICE_NAME = "darkweb-club-testnet";
+const MAX_PIONEERS = 5;
+const TEST_AMOUNT = "0.01";
 
-const memoryUsers = new Map();
-
-function jsonResponse(data, status = 200) {
+function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
-      "Content-Type": "application/json",
-      ...CORS_HEADERS,
+      "content-type": "application/json; charset=utf-8",
+      ...extraHeaders,
+    },
+  });
+}
+
+function htmlResponse(html, status = 200) {
+  return new Response(html, {
+    status,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
     },
   });
 }
 
 function isAuthorizedAdmin(request, env) {
   if (!env.ADMIN_SECRET) return false;
-  const xAdminKey = (request.headers.get("X-Admin-Key") || "").trim();
-  const authHeader = (request.headers.get("Authorization") || "").trim();
-  const bearer = authHeader.toLowerCase().startsWith("bearer ")
-    ? authHeader.slice(7).trim()
-    : "";
-  return xAdminKey === env.ADMIN_SECRET || bearer === env.ADMIN_SECRET;
+  const provided = request.headers.get("X-Admin-Key") || "";
+  return provided.length > 0 && provided === env.ADMIN_SECRET;
 }
 
-async function savePioneer(env, record) {
-  if (env.PIONEERS_KV) {
-    await env.PIONEERS_KV.put(`uid:${record.uid}`, JSON.stringify(record));
-    return;
+async function getStats(env) {
+  if (!env.PIONEERS_KV) {
+    return { paidCount: 0, remainingSlots: MAX_PIONEERS, pioneers: [] };
   }
-  memoryUsers.set(record.uid, record);
+  const raw = await env.PIONEERS_KV.get("pioneers_index");
+  const list = raw ? JSON.parse(raw) : [];
+  const paidCount = list.length;
+  return {
+    paidCount,
+    remainingSlots: Math.max(0, MAX_PIONEERS - paidCount),
+    pioneers: list,
+  };
 }
 
-async function listPioneers(env) {
-  if (env.PIONEERS_KV) {
-    const list = await env.PIONEERS_KV.list({ prefix: "uid:" });
-    const items = [];
-    for (const key of list.keys) {
-      const raw = await env.PIONEERS_KV.get(key.name);
-      if (raw) items.push(JSON.parse(raw));
-    }
-    return items;
+async function recordPioneerPayment(env, payload) {
+  if (!env.PIONEERS_KV) {
+    throw new Error("PIONEERS_KV binding is missing");
   }
-  return Array.from(memoryUsers.values());
-}
+  const uid = String(payload.uid || "").trim();
+  const username = String(payload.username || "").trim();
+  const paymentId = String(payload.paymentId || "").trim();
+  const txid = String(payload.txid || "").trim();
 
-async function saveU2aPayment(env, paymentId, payload) {
-  if (!env.PIONEERS_KV) return;
-  await env.PIONEERS_KV.put(`u2a:${paymentId}`, JSON.stringify(payload));
-  if (payload.uid) {
-    await env.PIONEERS_KV.put(`paid_uid:${payload.uid}`, JSON.stringify(payload));
+  if (!uid || !paymentId) {
+    return { ok: false, error: "uid and paymentId are required" };
   }
-}
 
-async function listPaidPioneers(env) {
-  if (!env.PIONEERS_KV) return [];
-  const list = await env.PIONEERS_KV.list({ prefix: "paid_uid:" });
-  const items = [];
-  for (const key of list.keys) {
-    const raw = await env.PIONEERS_KV.get(key.name);
-    if (raw) items.push(JSON.parse(raw));
+  const current = await getStats(env);
+  const existing = current.pioneers.find((p) => p.uid === uid || p.paymentId === paymentId);
+  if (existing) {
+    return { ok: true, duplicate: true, paidCount: current.paidCount };
   }
-  return items;
-}
 
-async function saveA2uPayment(env, paymentId, payload) {
-  if (env.PIONEERS_KV) {
-    await env.PIONEERS_KV.put(`a2u:${paymentId}`, JSON.stringify(payload));
+  if (current.paidCount >= MAX_PIONEERS) {
+    return { ok: false, error: "Pioneer quota (5) is full" };
   }
+
+  const entry = {
+    uid,
+    username,
+    paymentId,
+    txid,
+    amount: TEST_AMOUNT,
+    service: SERVICE_NAME,
+    paidAt: new Date().toISOString(),
+  };
+
+  const updated = [...current.pioneers, entry];
+  await env.PIONEERS_KV.put("pioneers_index", JSON.stringify(updated));
+  await env.PIONEERS_KV.put(`payment:${paymentId}`, JSON.stringify(entry));
+
+  return {
+    ok: true,
+    duplicate: false,
+    paidCount: updated.length,
+    remainingSlots: Math.max(0, MAX_PIONEERS - updated.length),
+  };
 }
 
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
+async function callPiApi(env, path, method = "POST", body = null) {
+  if (!env.PI_API_KEY) {
+    throw new Error("PI_API_KEY secret is missing");
+  }
+  const res = await fetch(`https://api.minepi.com/v2${path}`, { method, headers: { Authorization: `Key ${env.PI_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = { raw: text };
+  }
+  return { status: res.status, ok: res.ok, data };
+}
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
-
-    if (request.method === "GET" && url.pathname === "/health") {
-      return jsonResponse({
-        ok: true,
-        service: "xtb-testnet",
-        hasAdminSecret: Boolean(env.ADMIN_SECRET),
-        hasPiApiKey: Boolean(env.PI_API_KEY),
-        hasKv: Boolean(env.PIONEERS_KV),
-      });
-    }
-
-    // 1) تسجيل UID للرواد أثناء اختبار Testnet
-    if (request.method === "POST" && url.pathname === "/register-uid") {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: "Invalid JSON" }, 400);
-      }
-
-      const uid = String(body?.uid || "").trim();
-      const username = String(body?.username || "").trim();
-      if (!uid) {
-        return jsonResponse({ ok: false, error: "Missing uid" }, 400);
-      }
-
-      const record = {
-        uid,
-        username,
-        updatedAt: new Date().toISOString(),
-      };
-      await savePioneer(env, record);
-
-      const all = await listPioneers(env);
-      return jsonResponse({
-        ok: true,
-        uid,
-        username,
-        totalUniqueUids: all.length,
-      });
-    }
-
-    // عرض قائمة الرواد المسجلين والذين أتموا الدفع (محمية بمفتاح ADMIN_SECRET)
-    if (request.method === "GET" && url.pathname === "/api/admin/pioneers") {
-      if (!isAuthorizedAdmin(request, env)) {
-        return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
-      }
-      const pioneers = await listPioneers(env);
-      const paidPioneers = await listPaidPioneers(env);
-      return jsonResponse({
-        ok: true,
-        count: pioneers.length,
-        paidCount: paidPioneers.length,
-        pioneers,
-        paidPioneers,
-      });
-    }
-
-    // 2) U2A: موافقة الخادم على الدفعة
-    if (request.method === "POST" && url.pathname === "/api/payments/approve") {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ error: "Invalid JSON" }, 400);
-      }
-
-      const paymentId = body?.paymentId;
-      if (!paymentId) {
-        return jsonResponse({ error: "Missing paymentId" }, 400);
-      }
-      if (!env.PI_API_KEY) {
-        return jsonResponse({ ok: false, error: "Missing PI_API_KEY secret" }, 500);
-      }
-
-      const res = await fetch(`https://api.minepi.com/v2/payments/${paymentId}/approve`, {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${env.PI_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-      });
-
-      const text = await res.text();
-      return new Response(text, {
-        status: res.status,
-        headers: { "Content-Type": "application/json", ...CORS_HEADERS },
-      });
-    }
-
-    // 3) U2A: إكمال الخادم للدفعة + حفظ التوثيق في KV
-    if (request.method === "POST" && url.pathname === "/api/payments/complete") {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ error: "Invalid JSON" }, 400);
-      }
-
-      const { paymentId, txid, uid, username, amount } = body || {};
-      if (!paymentId || !txid) {
-        return jsonResponse({ error: "Missing paymentId or txid" }, 400);
-      }
-      if (!env.PI_API_KEY) {
-        return jsonResponse({ ok: false, error: "Missing PI_API_KEY secret" }, 500);
-      }
-
-      const res = await fetch(`https://api.minepi.com/v2/payments/${paymentId}/complete`, {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${env.PI_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ txid }),
-      });
-
-      const text = await res.text();
-      if (res.ok) {
-        await saveU2aPayment(env, paymentId, {
-          paymentId,
-          txid,
-          uid: uid ? String(uid).trim() : "",
-          username: username ? String(username).trim() : "",
-          amount: amount ?? 0.01,
-          status: "completed",
-          completedAt: new Date().toISOString(),
-        });
-      }
-
-      return new Response(text, {
-        status: res.status,
-        headers: { "Content-Type": "application/json", ...CORS_HEADERS },
-      });
-    }
-
-    // 4) A2U: إنشاء معاملة من التطبيق إلى المستخدم
-    if (request.method === "POST" && url.pathname === "/api/a2u/create") {
-      if (!isAuthorizedAdmin(request, env)) {
-        return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
-      }
-
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: "Invalid JSON" }, 400);
-      }
-
-      const uid = String(body?.uid || "").trim();
-      const amount = Number(body?.amount ?? 0.01);
-      const memo = String(body?.memo || "XTB Testnet A2U reward");
-
-      if (!uid) {
-        return jsonResponse({ ok: false, error: "Missing uid" }, 400);
-      }
-      if (!env.PI_API_KEY) {
-        return jsonResponse({ ok: false, error: "Missing PI_API_KEY secret" }, 500);
-      }
-
-      const res = await fetch("https://api.minepi.com/v2/payments", {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${env.PI_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          payment: {
-            amount,
-            memo,
-            metadata: { app: "XTB.testnet", env: "sandbox", type: "a2u" },
-            uid,
-          },
-        }),
-      });
-
-      const text = await res.text();
-      try {
-        const parsed = JSON.parse(text);
-        if (parsed?.identifier) {
-          await saveA2uPayment(env, parsed.identifier, {
-            identifier: parsed.identifier,
-            uid,
-            amount,
-            createdAt: new Date().toISOString(),
-            status: "created",
-          });
-        }
-      } catch {
-        // تجاهل خطأ التحليل إن لم يكن JSON
-      }
-
-      return new Response(text, {
-        status: res.status,
-        headers: { "Content-Type": "application/json", ...CORS_HEADERS },
-      });
-    }
-
-    // 5) A2U: تسجيل/إرسال txid بعد تنفيذ التحويل على شبكة Testnet
-    if (request.method === "POST" && url.pathname === "/api/a2u/submit") {
-      if (!isAuthorizedAdmin(request, env)) {
-        return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
-      }
-
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: "Invalid JSON" }, 400);
-      }
-
-      const { paymentId, txid } = body || {};
-      if (!paymentId || !txid) {
-        return jsonResponse({ ok: false, error: "Missing paymentId or txid" }, 400);
-      }
-      if (!env.PI_API_KEY) {
-        return jsonResponse({ ok: false, error: "Missing PI_API_KEY secret" }, 500);
-      }
-
-      const res = await fetch(`https://api.minepi.com/v2/payments/${paymentId}/submit`, {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${env.PI_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ txid }),
-      });
-
-      const text = await res.text();
-      await saveA2uPayment(env, paymentId, {
-        identifier: paymentId,
-        txid,
-        submittedAt: new Date().toISOString(),
-        status: res.ok ? "submitted" : "submit_failed",
-      });
-
-      return new Response(text, {
-        status: res.status,
-        headers: { "Content-Type": "application/json", ...CORS_HEADERS },
-      });
-    }
-
-    // 6) A2U: إكمال معاملة A2U بعد توفر txid
-    if (request.method === "POST" && url.pathname === "/api/a2u/complete") {
-      if (!isAuthorizedAdmin(request, env)) {
-        return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
-      }
-
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: "Invalid JSON" }, 400);
-      }
-
-      const { paymentId, txid } = body || {};
-      if (!paymentId || !txid) {
-        return jsonResponse({ ok: false, error: "Missing paymentId or txid" }, 400);
-      }
-      if (!env.PI_API_KEY) {
-        return jsonResponse({ ok: false, error: "Missing PI_API_KEY secret" }, 500);
-      }
-
-      const res = await fetch(`https://api.minepi.com/v2/payments/${paymentId}/complete`, {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${env.PI_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ txid }),
-      });
-
-      const text = await res.text();
-      await saveA2uPayment(env, paymentId, {
-        identifier: paymentId,
-        txid,
-        completedAt: new Date().toISOString(),
-        status: res.ok ? "completed" : "complete_failed",
-      });
-
-      return new Response(text, {
-        status: res.status,
-        headers: { "Content-Type": "application/json", ...CORS_HEADERS },
-      });
-    }
-
-    if (env.ASSETS?.fetch) {
-      return env.ASSETS.fetch(request);
-    }
-
-    return jsonResponse({ ok: false, error: "Not Found", path: url.pathname }, 404);
-  },
-};
+function renderAppHtml() {
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>DarkWeb Club Pi (Testnet)</title>
+  <script src="https://sdk.minepi.com/pi-sdk.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1020; color: #eef2ff; margin: 0; padding: 24px; }
+    .card { max-width: 560px; margin: 0 auto; background: #131b33; border: 1px solid #26335c; border-radius: 16px; padding: 24px; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #1f2d56; color: #93c5fd; font-size: 13px; }
+    button { width: 100%; padding: 14px; border: 0; border-radius: 12px; font-size: 16px; font-weight: 700; cursor: pointer; margin-top: 12px; }
+    .auth { background: #f59e0b; color: #111827; }
+    .pay { background: #2563eb; color: #fff; }
+    .box { margin-top: 16px; padding: 14
