@@ -1,12 +1,12 @@
-name = "xtb-testnet"
+name = "darkweb-club-testnet"
 main = "worker.js"
 compatibility_date = "2024-01-01"
 
 [assets]
 directory = "."
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/health", "/register-uid"]
+run_worker_first = ["/api/*", "/health", "/register-uid", "/validation-key.txt"]
 
 [[kv_namespaces]]
 binding = "PIONEERS_KV"
-id = "1565c0a169014da5a00112f9a78168f4"
+id = "ضع_هنا_معرف_KV_الجديد_الخاص_بـ_darkweb"
