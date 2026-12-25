@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>XTB Testnet Payment</title>
+  <script src="https://sdk.minepi.com/pi-sdk.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 20px; background: #0f172a; color: #f8fafc; }
+    #app { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 14px; }
+    button { padding: 12px 16px; font-size: 16px; font-weight: 600; cursor: pointer; border: 0; border-radius: 8px; }
+    #loginBtn { background: #f59e0b; color: #111827; }
+    #payBtn { background: #2563eb; color: #fff; }
+    #copyUidBtn { background: #334155; color: #f8fafc; font-size: 14px; padding: 8px 12px; }
+    .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+    .uid-box { word-break: break-all; font-family: monospace; font-size: 13px; color: #fde68a; }
+    pre { background: #020617; border: 1px solid #334155; padding: 12px; border-radius: 8px; white-space: pre-wrap; color: #e2e8f0; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <h3>XTB Testnet Payment</h3>
+    <button id="loginBtn" type="button">ربط محفظة Pi وتسجيل UID</button>
+    <button id="payBtn" type="button">دفع تجريبي 0.01 Test-Pi</button>
+
+    <div class="card">
+      <div class="row">
+        <strong id="userLabel">الحساب: غير مربوط</strong>
+        <button id="copyUidBtn" type="button">نسخ UID</button>
+      </div>
+      <div id="uidDisplay" class="uid-box">UID: —</div>
+    </div>
+
+    <pre id="status">الحالة: بانتظار البدء...</pre>
+  </div>
+
+  <script>
+    const WORKER_URL = "https://xtb-testnet.amine-ahmed16700.workers.dev";
+    const statusEl = document.getElementById("status");
+    const userLabelEl = document.getElementById("userLabel");
+    const uidDisplayEl = document.getElementById("uidDisplay");
+    let currentUser = null;
+
+    function setStatus(msg) {
+      if (statusEl) statusEl.textContent = "الحالة: " + msg;
+    }
+
+    window.addEventListener("error", (ev) => {
+      setStatus("خطأ في الصفحة: " + (ev.message || "غير معروف"));
+    });
+
+    const sdkReady = Boolean(window.Pi);
+    if (sdkReady) {
+      try {
+        window.Pi.init({ version: "2.0", sandbox: true });
+      } catch (e) {
+        setStatus("فشل تهيئة Pi SDK: " + (e?.message || e));
+      }
+    } else {
+      setStatus("Pi SDK غير محمّل هنا (افتح الرابط من Pi Browser)");
+    }
+
+    async function registerUserOnWorker(user) {
+      try {
+        const res = await fetch(`${WORKER_URL}/register-uid`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uid: user.uid, username: user.username })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setStatus(`تم الدخول (${user.username}) لكن تسجيل UID رجّع ${res.status}: ${JSON.stringify(data)}`);
+          return;
+        }
+        setStatus(`تم الربط وتسجيل UID: ${JSON.stringify(data)}`);
+      } catch (e) {
+        setStatus(`تم الدخول لكن تعذر تسجيل UID في الخادم: ${e?.message || e}`);
+      }
+    }
+
+    async function onIncompletePaymentFound(payment) {
+      const txid = payment?.transaction?.txid || "";
+      setStatus("تم رصد دفعة معلقة: " + payment.identifier);
+      if (!txid) {
+        setStatus("دفعة معلقة بلا txid (غالبًا A2U غير مكتملة): " + payment.identifier);
+        return;
+      }
+      const res = await fetch(`${WORKER_URL}/api/payments/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentId: payment.identifier,
+          txid,
+          uid: currentUser?.uid,
+          username: currentUser?.username,
+          amount: 0.01
+        })
+      });
+      const text = await res.text();
+      setStatus(res.ok ? `تم إكمال الدفعة المعلقة: ${text}` : `فشل إكمال المعلقة (${res.status}): ${text}`);
+    }
+
+    document.getElementById("loginBtn")?.addEventListener("click", async () => {
+      if (!window.Pi) {
+        setStatus("افتح التطبيق من Pi Browser لتسجيل الدخول");
+        return;
+      }
+      setStatus("جاري فتح نافذة صلاحيات Pi...");
+      try {
+        const auth = await window.Pi.authenticate(
+          ["username", "payments"],
+          onIncompletePaymentFound
+        );
+        currentUser = auth.user;
+        userLabelEl.textContent = `الحساب: @${currentUser.username}`;
+        uidDisplayEl.textContent = `UID: ${currentUser.uid}`;
+        setStatus(`تم الدخول ومنح الصلاحيات: ${currentUser.username}`);
+        await registerUserOnWorker(currentUser);
+      } catch (err) {
+        setStatus("فشل الدخول: " + (err?.message || JSON.stringify(err) || err));
+      }
+    });
+
+    document.getElementById("copyUidBtn")?.addEventListener("click", async () => {
+      if (!currentUser?.uid) {
+        setStatus("لا يوجد UID لنسخه بعد");
+        return;
+      }
+      await navigator.clipboard?.writeText(currentUser.uid).catch(() => {});
+      setStatus("تم نسخ UID: " + currentUser.uid);
+    });
+
+    document.getElementById("payBtn")?.addEventListener("click", async () => {
+      if (!currentUser) {
+        setStatus("سجّل الدخول واربط المحفظة أولاً");
+        return;
+      }
+      try {
+        setStatus("جاري إنشاء طلب الدفع...");
+        await window.Pi.createPayment(
+          { amount: 0.01, memo: "XTB Testnet U2A check", metadata: { uid: currentUser.uid } },
+          {
+            onReadyForServerApproval: async (paymentId) => {
+              setStatus("إرسال approve: " + paymentId);
+              const res = await fetch(`${WORKER_URL}/api/payments/approve`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ paymentId })
+              });
+              const text = await res.text();
+              if (!res.ok) {
+                setStatus(`فشل approve (${res.status}): ${text}`);
+              } else {
+                setStatus("تمت الموافقة (approve): " + paymentId);
+              }
+            },
+            onReadyForServerCompletion: async (paymentId, txid) => {
+              setStatus("إرسال complete: " + txid);
+              const res = await fetch(`${WORKER_URL}/api/payments/complete`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  paymentId,
+                  txid,
+                  uid: currentUser?.uid,
+                  username: currentUser?.username,
+                  amount: 0.01
+                })
+              });
+              const text = await res.text();
+              if (!res.ok) {
+                setStatus(`فشل complete (${res.status}): ${text}`);
+              } else {
+                setStatus("اكتملت الدفعة (complete) بنجاح");
+              }
+            },
+            onCancel: (paymentId) => {
+              setStatus("تم إلغاء الدفع: " + paymentId);
+            },
+            onError: (error, payment) => {
+              setStatus("خطأ في الدفع: " + (error?.message || JSON.stringify(error) || error) + (payment?.identifier ? ` (${payment.identifier})` : ""));
+            }
+          }
+        );
+      } catch (err) {
+        setStatus("فشل بدء الدفع: " + (err?.message || JSON.stringify(err) || err));
+      }
+    });
+  </script>
+</body>
+</html>
