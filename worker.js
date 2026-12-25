@@ -13,6 +13,7 @@ function jsonResponse(data, status = 200) {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
       ...CORS_HEADERS,
     },
   });
@@ -277,7 +278,7 @@ function renderHtml(env) {
 
     async function loadCounter() {
       try {
-        const res = await fetch("/pioneers-status");
+        const res = await fetch("/pioneers-status", { cache: "no-store" });
         const data = await res.json();
         badgeEl.textContent = "الروّاد: " + data.count + " / " + data.max;
       } catch (_) {
@@ -286,21 +287,20 @@ function renderHtml(env) {
     }
 
     async function handleIncompletePayment(payment) {
-      writeLog({ notice: "معالجة دفعة سابقة معلقة", paymentId: payment?.identifier });
       const paymentId = payment?.identifier;
-      const txid = payment?.transaction?.txid;
       if (!paymentId) return;
-
-      if (txid) {
-        await fetch("/api/payments/complete", {
+      writeLog({ notice: "معالجة دفعة سابقة معلقة", paymentId });
+      try {
+        const res = await fetch("/api/payments/incomplete", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            paymentId,
-            txid,
-            uid: authSession?.user?.uid || "",
-          }),
+          body: JSON.stringify({ paymentId }),
         });
+        const data = await res.json();
+        paymentEl.textContent = res.ok ? "عولجت المعلقة، أعد الدفع" : "تعذرت معالجة المعلقة";
+        writeLog({ step: "incomplete", status: res.status, data });
+      } catch (err) {
+        writeLog({ step: "incomplete", error: err?.message || String(err) });
       }
     }
 
@@ -471,6 +471,10 @@ export default {
       const record = { uid, username, updatedAt: new Date().toISOString() };
       await kvPut(env, `uid:${uid}`, record);
       const status = await countUniqueUids(env);
+      if (!status.uids.includes(uid)) {
+        status.count += 1;
+        status.completed = status.count >= MAX_PIONEERS;
+      }
 
       return jsonResponse({
         ok: true,
@@ -479,6 +483,22 @@ export default {
         maxPioneers: status.max,
         completed: status.completed,
       });
+    }
+
+    if (path === "/api/payments/incomplete" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const paymentId = String(body.paymentId || "").trim();
+      if (!/^[A-Za-z0-9_-]+$/.test(paymentId)) {
+        return jsonResponse({ ok: false, error: "invalid paymentId" }, 400);
+      }
+      const info = await piApiRequest(env, `/payments/${paymentId}`, "GET");
+      if (!info.ok) {
+        return jsonResponse({ ok: false, paymentId, piRes: info }, info.status);
+      }
+      const txid = info.data?.transaction?.txid;
+      const action = txid ? "complete" : "cancel";
+      const piRes = await piApiRequest(env, `/payments/${paymentId}/${action}`, "POST", txid ? { txid } : null);
+      return jsonResponse({ ok: piRes.ok, action, paymentId, piRes }, piRes.ok ? 200 : piRes.status);
     }
 
     if (path === "/api/payments/approve" && request.method === "POST") {
