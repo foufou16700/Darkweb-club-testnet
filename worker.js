@@ -262,4 +262,41 @@ export default {
       return jsonResponse({ ok: true, service: SERVICE_NAME, ...stats });
     }
 
-    if (pathname === "/api
+    if (pathname === "/api/payments/approve" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        const paymentId = String(body.paymentId || "").trim();
+        if (!paymentId) return jsonResponse({ ok: false, error: "paymentId required" }, 400);
+        const piRes = await callPiApi(env, `/payments/${encodeURIComponent(paymentId)}/approve`, "POST");
+        return jsonResponse({ ok: piRes.ok, pi: piRes.data }, piRes.ok ? 200 : piRes.status);
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 500);
+      }
+    }
+
+    if (pathname === "/api/payments/complete" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        const paymentId = String(body.paymentId || "").trim();
+        const txid = String(body.txid || "").trim();
+        if (!paymentId || !txid) {
+          return jsonResponse({ ok: false, error: "paymentId and txid required" }, 400);
+        }
+        const piRes = await callPiApi(env, `/payments/${encodeURIComponent(paymentId)}/complete`, "POST", { txid });
+        if (!piRes.ok) {
+          return jsonResponse({ ok: false, error: "Pi complete failed", pi: piRes.data }, piRes.status);
+        }
+        const recorded = await recordPioneerPayment(env, { ...body, paymentId, txid });
+        return jsonResponse(recorded, recorded.ok ? 200 : 409);
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 500);
+      }
+    }
+
+    if (pathname === "/" || pathname === "/index.html") {
+      return htmlResponse(renderAppHtml());
+    }
+
+    return jsonResponse({ ok: false, error: "Not Found" }, 404);
+  },
+};
