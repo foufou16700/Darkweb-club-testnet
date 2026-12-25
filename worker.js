@@ -42,15 +42,14 @@ async function kvPut(env, key, value) {
 async function countUniqueUids(env) {
   const kv = getKV(env);
   if (!kv || typeof kv.list !== "function") {
-    let count = 0;
     const uids = [];
     for (const key of memoryStore.keys()) {
       if (key.startsWith("uid:")) {
-        count++;
         uids.push(key.slice(4));
       }
     }
-    return { count, max: MAX_PIONEERS, completed: count >= MAX_PIONEERS, uids };
+    const unique = [...new Set(uids)];
+    return { count: unique.length, max: MAX_PIONEERS, completed: unique.length >= MAX_PIONEERS, uids: unique };
   }
 
   const uids = [];
@@ -73,7 +72,7 @@ async function countUniqueUids(env) {
 }
 
 function renderHtml(env) {
-  const appName = env?.APP_NAME || "Darkweb Club Testnet";
+  const appName = env?.APP_NAME || "DARKWEB CLUB • TESTNET";
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -82,73 +81,240 @@ function renderHtml(env) {
   <title>${appName}</title>
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1020; color: #f1f5f9; margin: 0; padding: 24px; }
-    .card { max-width: 640px; margin: 0 auto; background: #131b33; border: 1px solid #26335c; border-radius: 16px; padding: 24px; }
-    h1 { margin: 0 0 8px; font-size: 22px; }
-    .muted { color: #94a3b8; font-size: 14px; }
-    button { width: 100%; padding: 14px; border: 0; border-radius: 12px; font-size: 16px; font-weight: 700; cursor: pointer; margin-top: 12px; }
-    .btn-auth { background: #f59e0b; color: #111827; }
-    .btn-pay { background: #2563eb; color: #fff; }
-    .box { background: #0b1020; border: 1px solid #26335c; border-radius: 12px; padding: 14px; margin-top: 14px; word-break: break-all; }
-    pre { margin: 0; white-space: pre-wrap; font-size: 13px; color: #cbd5e1; }
-    .links { margin-top: 18px; display: flex; gap: 14px; flex-wrap: wrap; font-size: 14px; }
-    a { color: #60a5fa; text-decoration: none; }
+    :root {
+      --bg: #071412;
+      --panel: #0e2420;
+      --panel-2: #14332d;
+      --border: #23544a;
+      --text: #ecfdf5;
+      --muted: #86b3a8;
+      --emerald: #10b981;
+      --copper: #d97706;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 15% 10%, rgba(16, 185, 129, 0.22), transparent 40%),
+        radial-gradient(circle at 85% 90%, rgba(217, 119, 6, 0.20), transparent 42%),
+        var(--bg);
+      padding: 20px;
+    }
+    .shell {
+      max-width: 680px;
+      margin: 0 auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .hero {
+      padding: 22px 24px;
+      background: linear-gradient(135deg, #0b2c26 0%, #1c2419 100%);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(217, 119, 6, 0.18);
+      color: #fbbf24;
+      border: 1px solid rgba(251, 191, 36, 0.35);
+    }
+    h1 { margin: 0; font-size: 20px; letter-spacing: 0.4px; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .content { padding: 22px 24px; }
+    .grid-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 560px) {
+      .grid-actions { grid-template-columns: 1fr; }
+    }
+    button {
+      width: 100%;
+      padding: 15px 16px;
+      border-radius: 14px;
+      border: 0;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.12s ease;
+    }
+    button:active { transform: scale(0.98); }
+    .connect-btn {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #04130e;
+    }
+    .pay-btn {
+      background: linear-gradient(135deg, #f59e0b, #b45309);
+      color: #160d02;
+    }
+    .stats {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .stat-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-val { font-size: 15px; font-weight: 700; margin-top: 6px; word-break: break-all; }
+    .console {
+      margin-top: 16px;
+      background: #040d0b;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    pre {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #a7f3d0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .footer-links {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(35, 84, 74, 0.55);
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    .footer-links a { color: #34d399; text-decoration: none; }
+    .err { color: #fca5a5; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h1>${appName}</h1>
-    <div class="muted">Pi Testnet • تسجيل الروّاد عبر UID واختبار الدفع</div>
+  <div class="shell">
+    <div class="hero">
+      <div>
+        <h1>${appName}</h1>
+        <div class="sub">بوابة اختبار مستقلة • ربط UID ودفع Testnet</div>
+      </div>
+      <div class="badge" id="counterBadge">الروّاد: ... / 5</div>
+    </div>
 
-    <button class="btn-auth" id="authBtn">ربط محفظة Pi وتسجيل UID</button>
-    <button class="btn-pay" id="payBtn">دفع تجريبي 0.01 Test-Pi</button>
+    <div class="content">
+      <div class="grid-actions">
+        <button class="connect-btn" id="connectWalletBtn" type="button">ربط المحفظة وتسجيل UID</button>
+        <button class="pay-btn" id="payTestBtn" type="button">إرسال 0.01 Test-Pi</button>
+      </div>
 
-    <div class="box" id="userBox">الحساب: غير مربوط</div>
-    <div class="box" id="statusBox">عدّاد الروّاد: جاري التحميل...</div>
-    <div class="box"><pre id="logBox">جاهز للاختبار.</pre></div>
+      <div class="stats">
+        <div class="stat-card">
+          <div class="stat-label">حالة الحساب</div>
+          <div class="stat-val" id="accountStatus">غير مربوط</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">آخر عملية دفع</div>
+          <div class="stat-val" id="paymentStatus">لا يوجد بعد</div>
+        </div>
+      </div>
 
-    <div class="links">
-      <a href="/validation-key.txt" target="_blank">validation-key.txt</a>
-      <a href="/privacy" target="_blank">سياسة الخصوصية</a>
-      <a href="/terms" target="_blank">شروط الاستخدام</a>
-      <a href="/pioneers-status" target="_blank">حالة الروّاد (JSON)</a>
+      <div class="console">
+        <pre id="debugLog">بانتظار ضغط ربط المحفظة داخل Pi Browser...</pre>
+      </div>
+
+      <div class="footer-links">
+        <a href="/validation-key.txt" target="_blank">validation-key.txt</a>
+        <a href="/privacy" target="_blank">الخصوصية</a>
+        <a href="/terms" target="_blank">الشروط</a>
+        <a href="/pioneers-status" target="_blank">حالة الروّاد JSON</a>
+      </div>
     </div>
   </div>
 
   <script>
-    const Pi = window.Pi;
-    let currentAuth = null;
-    const logEl = document.getElementById("logBox");
-    const userEl = document.getElementById("userBox");
-    const statusEl = document.getElementById("statusBox");
+    let authSession = null;
+    let sdkInitialized = false;
 
-    function log(msg) {
-      logEl.textContent = typeof msg === "string" ? msg : JSON.stringify(msg, null, 2);
+    const badgeEl = document.getElementById("counterBadge");
+    const accountEl = document.getElementById("accountStatus");
+    const paymentEl = document.getElementById("paymentStatus");
+    const logEl = document.getElementById("debugLog");
+
+    function writeLog(payload) {
+      logEl.textContent = typeof payload === "string"
+        ? payload
+        : JSON.stringify(payload, null, 2);
     }
 
-    async function refreshStatus() {
+    function ensurePiSdk() {
+      const Pi = window.Pi;
+      if (!Pi) {
+        throw new Error("window.Pi غير متوفر. افتح الرابط داخل Pi Browser.");
+      }
+      if (!sdkInitialized) {
+        try {
+          Pi.init({ version: "2.0" });
+        } catch (_) {
+          Pi.init({ version: "2.0", sandbox: true });
+        }
+        sdkInitialized = true;
+      }
+      return Pi;
+    }
+
+    async function loadCounter() {
       try {
         const res = await fetch("/pioneers-status");
         const data = await res.json();
-        statusEl.textContent = "عدّاد الروّاد: " + data.count + " / " + data.max + (data.completed ? " (مكتمل)" : "");
-      } catch (e) {
-        statusEl.textContent = "عدّاد الروّاد: تعذر الجلب";
+        badgeEl.textContent = "الروّاد: " + data.count + " / " + data.max;
+      } catch (_) {
+        badgeEl.textContent = "الروّاد: تعذر القراءة";
       }
     }
 
-    if (Pi) {
-      Pi.init({ version: "2.0", sandbox: true });
+    async function handleIncompletePayment(payment) {
+      writeLog({ notice: "معالجة دفعة سابقة معلقة", paymentId: payment?.identifier });
+      const paymentId = payment?.identifier;
+      const txid = payment?.transaction?.txid;
+      if (!paymentId) return;
+
+      if (txid) {
+        await fetch("/api/payments/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            paymentId,
+            txid,
+            uid: authSession?.user?.uid || "",
+          }),
+        });
+      }
     }
 
-    document.getElementById("authBtn").addEventListener("click", async () => {
+    async function connectWallet() {
       try {
-        if (!Pi) throw new Error("Pi SDK غير متاح. افتح الرابط داخل Pi Browser.");
-        const auth = await Pi.authenticate(["username", "payments"], (payment) => {
-          log({ incompletePayment: payment });
-        });
-        currentAuth = auth;
-        const uid = auth.user.uid;
-        const username = auth.user.username;
+        const Pi = ensurePiSdk();
+        writeLog("جاري طلب صلاحيات الحساب والمحفظة من Pi...");
+
+        const auth = await Pi.authenticate(["username", "payments"], handleIncompletePayment);
+        authSession = auth;
+
+        const uid = auth?.user?.uid || "";
+        const username = auth?.user?.username || "";
+        if (!uid) throw new Error("لم يتم استلام UID من Pi.");
 
         const res = await fetch("/api/register-uid", {
           method: "POST",
@@ -156,52 +322,82 @@ function renderHtml(env) {
           body: JSON.stringify({ uid, username }),
         });
         const saved = await res.json();
-        userEl.textContent = "الحساب: @" + username + " | UID: " + uid;
-        log(saved);
-        await refreshStatus();
-      } catch (err) {
-        log({ error: err.message || String(err) });
-      }
-    });
+        if (!res.ok || !saved.ok) {
+          throw new Error(saved.error || "فشل حفظ UID في الخادم.");
+        }
 
-    document.getElementById("payBtn").addEventListener("click", async () => {
+        accountEl.textContent = "@" + username + " (" + uid.slice(0, 8) + "...)";
+        writeLog({ ok: true, step: "uid_registered", saved });
+        await loadCounter();
+      } catch (err) {
+        accountEl.textContent = "فشل الربط";
+        writeLog({ error: err?.message || String(err) });
+      }
+    }
+
+    async function payTestPi() {
       try {
-        if (!Pi) throw new Error("Pi SDK غير متاح.");
-        if (!currentAuth) throw new Error("سجّل الدخول أولاً.");
+        const Pi = ensurePiSdk();
+        if (!authSession?.user?.uid) {
+          await connectWallet();
+          if (!authSession?.user?.uid) return;
+        }
+
+        paymentEl.textContent = "قيد الفتح...";
+        writeLog("جاري فتح نافذة الدفع 0.01 Test-Pi...");
 
         await Pi.createPayment(
           {
             amount: 0.01,
-            memo: "Darkweb Club Testnet U2A check",
-            metadata: { uid: currentAuth.user.uid, username: currentAuth.user.username },
+            memo: "Darkweb Club Testnet Payment",
+            metadata: {
+              uid: authSession.user.uid,
+              username: authSession.user.username,
+              app: "darkweb-club-testnet",
+            },
           },
           {
             onReadyForServerApproval: async (paymentId) => {
-              const r = await fetch("/api/payments/approve", {
+              paymentEl.textContent = "موافقة الخادم...";
+              const res = await fetch("/api/payments/approve", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ paymentId, uid: currentAuth.user.uid }),
+                body: JSON.stringify({ paymentId, uid: authSession.user.uid }),
               });
-              log({ step: "approved", data: await r.json() });
+              const data = await res.json();
+              writeLog({ step: "approve", status: res.status, data });
             },
             onReadyForServerCompletion: async (paymentId, txid) => {
-              const r = await fetch("/api/payments/complete", {
+              paymentEl.textContent = "تأكيد العملية...";
+              const res = await fetch("/api/payments/complete", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ paymentId, txid, uid: currentAuth.user.uid }),
+                body: JSON.stringify({ paymentId, txid, uid: authSession.user.uid }),
               });
-              log({ step: "completed", data: await r.json() });
+              const data = await res.json();
+              paymentEl.textContent = res.ok ? "مكتمل ✓" : "خطأ في الإكمال";
+              writeLog({ step: "complete", status: res.status, data });
             },
-            onCancel: (paymentId) => log({ cancelled: paymentId }),
-            onError: (error, payment) => log({ error: error.message || String(error), payment }),
+            onCancel: (paymentId) => {
+              paymentEl.textContent = "ملغى";
+              writeLog({ cancelled: paymentId });
+            },
+            onError: (error, payment) => {
+              paymentEl.textContent = "فشل الدفع";
+              writeLog({ error: error?.message || String(error), payment });
+            },
           }
         );
       } catch (err) {
-        log({ error: err.message || String(err) });
+        paymentEl.textContent = "فشل الدفع";
+        writeLog({ error: err?.message || String(err) });
       }
-    });
+    }
 
-    refreshStatus();
+    document.getElementById("connectWalletBtn").addEventListener("click", connectWallet);
+    document.getElementById("payTestBtn").addEventListener("click", payTestPi);
+
+    loadCounter();
   </script>
 </body>
 </html>`;
@@ -247,14 +443,14 @@ export default {
 
     if (path === "/privacy") {
       return new Response(
-        "<h1>سياسة الخصوصية</h1><p>نستخدم UID واسم المستخدم في Pi Testnet للتحقق من الروّاد ومعالجة المدفوعات التجريبية.</p>",
+        "<h1>سياسة الخصوصية</h1><p>يُستخدم UID واسم المستخدم في Pi Testnet للتحقق من الروّاد وتسجيل العمليات التجريبية.</p>",
         { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", ...CORS_HEADERS } }
       );
     }
 
     if (path === "/terms") {
       return new Response(
-        "<h1>شروط الاستخدام</h1><p>هذا التطبيق مخصص لاختبارات Pi Testnet.</p>",
+        "<h1>شروط الاستخدام</h1><p>تطبيق اختباري خاص ببيئة Pi Testnet.</p>",
         { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", ...CORS_HEADERS } }
       );
     }
@@ -272,11 +468,7 @@ export default {
         return jsonResponse({ ok: false, error: "uid is required" }, 400);
       }
 
-      const record = {
-        uid,
-        username,
-        updatedAt: new Date().toISOString(),
-      };
+      const record = { uid, username, updatedAt: new Date().toISOString() };
       await kvPut(env, `uid:${uid}`, record);
       const status = await countUniqueUids(env);
 
