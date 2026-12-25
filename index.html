@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>XTB Testnet Payment</title>
+  <title>Darkweb Testnet Payment</title>
   <script src="https://sdk.minepi.com/pi-sdk.js"></script>
   <style>
     body { font-family: system-ui, sans-serif; padding: 20px; background: #0f172a; color: #f8fafc; }
@@ -20,7 +20,7 @@
 </head>
 <body>
   <div id="app">
-    <h3>XTB Testnet Payment</h3>
+    <h3>Darkweb Testnet Payment</h3>
     <button id="loginBtn" type="button">ربط محفظة Pi وتسجيل UID</button>
     <button id="payBtn" type="button">دفع تجريبي 0.01 Test-Pi</button>
 
@@ -36,7 +36,7 @@
   </div>
 
   <script>
-    const WORKER_URL = "https://xtb-testnet.amine-ahmed16700.workers.dev";
+    const WORKER_URL = "https://darkweb-club-testnet.amine-ahmed16700.workers.dev";
     const statusEl = document.getElementById("status");
     const userLabelEl = document.getElementById("userLabel");
     const uidDisplayEl = document.getElementById("uidDisplay");
@@ -50,8 +50,7 @@
       setStatus("خطأ في الصفحة: " + (ev.message || "غير معروف"));
     });
 
-    const sdkReady = Boolean(window.Pi);
-    if (sdkReady) {
+    if (window.Pi) {
       try {
         window.Pi.init({ version: "2.0", sandbox: true });
       } catch (e) {
@@ -83,7 +82,7 @@
       const txid = payment?.transaction?.txid || "";
       setStatus("تم رصد دفعة معلقة: " + payment.identifier);
       if (!txid) {
-        setStatus("دفعة معلقة بلا txid (غالبًا A2U غير مكتملة): " + payment.identifier);
+        setStatus("دفعة معلقة بلا txid: " + payment.identifier);
         return;
       }
       const res = await fetch(`${WORKER_URL}/api/payments/complete`, {
@@ -139,54 +138,4 @@
       try {
         setStatus("جاري إنشاء طلب الدفع...");
         await window.Pi.createPayment(
-          { amount: 0.01, memo: "XTB Testnet U2A check", metadata: { uid: currentUser.uid } },
-          {
-            onReadyForServerApproval: async (paymentId) => {
-              setStatus("إرسال approve: " + paymentId);
-              const res = await fetch(`${WORKER_URL}/api/payments/approve`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ paymentId })
-              });
-              const text = await res.text();
-              if (!res.ok) {
-                setStatus(`فشل approve (${res.status}): ${text}`);
-              } else {
-                setStatus("تمت الموافقة (approve): " + paymentId);
-              }
-            },
-            onReadyForServerCompletion: async (paymentId, txid) => {
-              setStatus("إرسال complete: " + txid);
-              const res = await fetch(`${WORKER_URL}/api/payments/complete`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  paymentId,
-                  txid,
-                  uid: currentUser?.uid,
-                  username: currentUser?.username,
-                  amount: 0.01
-                })
-              });
-              const text = await res.text();
-              if (!res.ok) {
-                setStatus(`فشل complete (${res.status}): ${text}`);
-              } else {
-                setStatus("اكتملت الدفعة (complete) بنجاح");
-              }
-            },
-            onCancel: (paymentId) => {
-              setStatus("تم إلغاء الدفع: " + paymentId);
-            },
-            onError: (error, payment) => {
-              setStatus("خطأ في الدفع: " + (error?.message || JSON.stringify(error) || error) + (payment?.identifier ? ` (${payment.identifier})` : ""));
-            }
-          }
-        );
-      } catch (err) {
-        setStatus("فشل بدء الدفع: " + (err?.message || JSON.stringify(err) || err));
-      }
-    });
-  </script>
-</body>
-</html>
+          { amount: 0.01, memo: "Dark
